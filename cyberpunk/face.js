@@ -3,8 +3,12 @@
  *
  * Geometry: MediaPipe's canonical face mesh fitted to the reference frame (assets/face-mesh.js),
  * subdivided twice with PN-triangle midpoints and extended with a skirt toward the back of the head.
+ * The model is a complete, left-right symmetric face: the video shows her right side, so the fitted
+ * right half is mirrored onto the left half (tools/build-mesh.mjs).
  * Texture: the frame itself (assets/face-data.js) projected from the original camera, so at the
- * rest pose the render matches the video frame (pores, lip texture, circuit implant).
+ * rest pose the render matches the video frame (pores, lip texture, circuit implant); the side the
+ * video does not show uses a full UV skin map (assets/skin-data.js, MediaPipe's canonical UV layout)
+ * baked from the frame with the right side mirrored onto the left.
  *
  * Everything that moves is real 3D:
  *   - the head rotates around the neck (yaw / pitch / roll) and turns hard toward the far left
@@ -84,26 +88,17 @@
       blink: Array.from({ length: n0 }, () => [0, 0, 0]),
       press: Array.from({ length: n0 }, () => [0, 0, 0]),
       misc: Array.from({ length: n0 }, () => [0, 0, 0, 0]),   // lid weight, lip weight, rim (skirt: ring), kind (1 = skirt)
-      alt: Array.from({ length: n0 }, () => [0, 0, 0]),       // mirrored texture coords + weight
+      alt: Array.from({ length: n0 }, () => [0, 0, 0]),       // skin-map UV + weight of the skin map
       tris: MESH.tris.map(t => t.slice()),
     };
     orientTris(m);
 
-    // --- her left side is mostly hidden by hair or turned away in the video: texture it from the
-    //     symmetric point of her right side (found through the symmetric canonical model)
+    // --- her left side is not in the video: it uses the symmetric skin map (so does anything
+    //     the camera saw only edge-on); her right side keeps the frame itself
     const C0 = MESH.canonical, N0 = vertexNormals(m.pos, m.tris);
     for (let i = 0; i < n0; i++) {
-      const c = C0[i]; if (c[0] < 0.2) continue;
-      let best = -1, bd = 1e9;
-      for (let j = 0; j < n0; j++) { const d = (C0[j][0] + c[0]) ** 2 + (C0[j][1] - c[1]) ** 2 + (C0[j][2] - c[2]) ** 2; if (d < bd) { bd = d; best = j; } }
-      const v = MESH.verts[i];
-      const front = depthAtImage(v[0], v[1]);                    // something nearer (the nose) covers it in the video
-      const occluded = front === null ? 0 : smooth(5, 22, front - v[2]);
-      const hidden = Math.max(occluded, smooth(0.4, 0.1, N0[i][2]), smooth(faceEdge(v[1]) - 35, faceEdge(v[1]) + 5, v[0]));
-      const w = hidden * smooth(0.3, 1.4, c[0]);
-      const src = MESH.verts[best].slice(0, 2);
-      while (distToCircuit(src[0], src[1]) < 48) src[1] += 12;     // step below the implant
-      m.alt[i] = [src[0], src[1], w];
+      const w = Math.max(smooth(-0.7, 0.7, C0[i][0]), smooth(0.3, 0.05, N0[i][2]));   // same ramp as the bake: no seam
+      m.alt[i] = [MESH.uv[i][0], MESH.uv[i][1], w];
     }
 
     // --- blink: the upper-lid contour (and two rings above it) slide down onto the lower lid
@@ -154,7 +149,7 @@
     for (const k of ['eyeR', 'eyeL', 'mouth']) {
       const l = named[k]; if (!l) continue;
       const ci = m.pos.length;
-      m.pos.push(centroid(l)); m.blink.push(centroid(l, m.blink)); m.press.push(centroid(l, m.press)); m.alt.push([0, 0, 0]);
+      m.pos.push(centroid(l)); m.blink.push(centroid(l, m.blink)); m.press.push(centroid(l, m.press)); m.alt.push(centroid(l, m.alt));
       const mi = l.reduce((a, i) => a.map((v, j) => v + m.misc[i][j] / l.length), [0, 0, 0, 0]);
       m.misc.push([mi[0], mi[1], 0, 0]);
       for (const i of l) m.misc[i][2] = 1;
@@ -169,7 +164,8 @@
       for (const b of outer) {
         const p = m.pos[b], o = norm([p[0] - fc[0], p[1] - fc[1], 0]);
         m.pos.push(add(add(p, mul(o, R_OUT[r])), mul(FWD, -R_BACK[r])));
-        m.blink.push([0, 0, 0]); m.press.push([0, 0, 0]); m.misc.push([0, 0, (r + 1) / R_OUT.length, 1]); m.alt.push([0, 0, 0]);
+        m.blink.push([0, 0, 0]); m.press.push([0, 0, 0]); m.misc.push([0, 0, (r + 1) / R_OUT.length, 1]);
+        m.alt.push(m.alt[b].slice());                                  // her left side: edge of the skin map
       }
     }
     const skirtTris = [];
@@ -269,11 +265,10 @@
   // ------------------------------------------------------------------ eyes
   const G0 = norm(add(mul(FWD, 0.55), [0, 0, 0.45]));            // rest gaze: roughly at the camera
   const EYES = [
-    { iris: [210, 365], loop: MESH.loops.eyeR, R: 74, r: 39 },   // subject's right eye (image left)
-    { iris: [523, 400], loop: MESH.loops.eyeL, R: 66, r: 34 },   // subject's left eye, half under the hair
+    { iris: MESH.irises[0], loop: MESH.loops.eyeR, R: 74, r: 39 },   // subject's right eye (image left)
+    { iris: MESH.irises[1], loop: MESH.loops.eyeL, R: 74, r: 39 },   // subject's left eye: its mirror image
   ].map(e => {
-    const zf = e.loop.reduce((a, i) => a + MESH.verts[i][2], 0) / e.loop.length;
-    const front = toWorld(e.iris[0], e.iris[1], zf + 3);
+    const front = toWorld(e.iris[0], e.iris[1], e.iris[2]);
     return { ...e, C: sub(front, mul(G0, e.R)) };                // eyeball centre (rest, head space)
   });
 
@@ -340,7 +335,9 @@
   // ------------------------------------------------------------------ shaders
   const COMMON = `
   precision highp float;
-  uniform sampler2D uTex;
+  uniform sampler2D uTex, uSkin;
+  const float UVPX = ${MESH.uvPerPx.toFixed(6)};          // skin-map UV units per image px
+  vec3 skin(vec2 st){ return texture(uSkin, vec2(st.x, 1.0 - st.y)).rgb; }
   uniform float uTime;
   const vec2 IMG = vec2(${IMG_W}.0, ${IMG_H}.0);
   const float CAMD = ${D}.0;
@@ -509,20 +506,23 @@
     vec3 col = samp(wp);
     col = strands(wp, col);
     float mir = clamp(vAlt.z, 0.0, 1.0);
-    if (mir > 0.001) {
-      // the mirrored side must not copy the implant: step below it
-      col = mix(col, samp(vAlt.xy) * 0.9, mir);
-    }
-    if (vMisc.w > 0.5) {                               // sides of the head: hair
-      float hairy = smoothstep(0.1, 0.7, vMisc.z) * smoothstep(faceEdge(uv.y) + 10.0, faceEdge(uv.y) + 80.0, uv.x);
-      col = mix(col, min(col, vec3(0.045, 0.04, 0.042)), hairy);
-    }
+    vec3 sk = mir > 0.001 ? skin(vAlt.xy) : col;    // the complete symmetric skin map
     // closing lid: the stretched lid band takes clean skin from just above it
     float lb = clamp(vMisc.x, 0.0, 1.0) * smoothstep(0.15, 0.7, uBlink);
     if (lb > 0.001) {
       vec2 up = wp + vec2(0.0, -24.0);
-      vec3 sk = samp(up) * mix(vec3(1.0), sampL(wp, 3.0) / max(sampL(up, 3.0), vec3(0.03)), 0.5);
-      col = mix(col, sk * vec3(0.95, 0.89, 0.89), lb);
+      vec3 lid = samp(up) * mix(vec3(1.0), sampL(wp, 3.0) / max(sampL(up, 3.0), vec3(0.03)), 0.5);
+      col = mix(col, lid * vec3(0.95, 0.89, 0.89), lb);
+      if (mir > 0.001) {
+        vec2 su = vAlt.xy + vec2(0.0, 24.0 * UVPX);
+        vec3 ss = skin(su) * mix(vec3(1.0), texture(uSkin, vec2(vAlt.x, 1.0 - vAlt.y), 3.0).rgb / max(texture(uSkin, vec2(su.x, 1.0 - su.y), 3.0).rgb, vec3(0.03)), 0.5);
+        sk = mix(sk, ss * vec3(0.95, 0.89, 0.89), lb);
+      }
+    }
+    col = mix(col, sk, mir);
+    if (vMisc.w > 0.5) {                               // sides of the head: hair
+      float hairy = smoothstep(0.1, 0.7, vMisc.z) * max(smoothstep(faceEdge(uv.y) + 10.0, faceEdge(uv.y) + 80.0, uv.x), mir);
+      col = mix(col, min(col, vec3(0.045, 0.04, 0.042)), hairy);
     }
     // pressed lips lose a little blood colour
     col = mix(col, vec3(luma(col)) * vec3(1.06, 0.97, 0.95), vMisc.y * uPress * 0.3);
@@ -572,7 +572,7 @@
     } else {
       vec2 uv = projImg(aPos);
       uv.x = min(uv.x, IMG.x - 4.0);
-      vec3 base = mix(samp(uv), samp(aAlt.xy) * 0.9, clamp(aAlt.z, 0.0, 1.0));
+      vec3 base = mix(samp(uv), skin(aAlt.xy), clamp(aAlt.z, 0.0, 1.0));
       float l = luma(base);
       c = circuit(uv, base);
       vec3 pal = mix(vec3(0.55, 0.05, 0.55), vec3(0.05, 0.85, 1.0), smoothstep(0.08, 0.45, l));
@@ -825,7 +825,7 @@
     const nx = clamp(mx / innerWidth * 2 - 1, -1, 1), ny = clamp(my / innerHeight * 2 - 1, -1, 1);
 
     // head (radians): follows a little everywhere, turns hard toward the far left edge
-    const yawT = (nx * 0.12 - smooth(-0.45, -0.95, nx) * 0.9 + smooth(0.6, 0.98, nx) * 0.25) * 0.3;   // up to ~17° left
+    const yawT = (nx * 0.12 - smooth(-0.45, -0.95, nx) * 0.9 + smooth(0.6, 0.98, nx) * 0.25) * 0.55;   // up to ~30° left
     const pitchT = ny * 0.13;
     const k = 30, c = 2 * Math.sqrt(k) * 0.85;
     st.head.vy += (k * (yawT - st.head.yaw) - c * st.head.vy) * dt;
@@ -906,9 +906,10 @@
 
     gl.viewport(0, 0, W, H);
     gl.clearColor(0.01, 0.015, 0.02, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, skinTex);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
     const common = { uTime: t, uScreen: [W, H], uFit: [fit.x, fit.y, fit.s], uMix: st.mix, uDpr: dpr };
-    const use = (prog) => { gl.useProgram(prog.p); if (prog.u.uTex) gl.uniform1i(prog.u.uTex, 0); uni(prog, common); };
+    const use = (prog) => { gl.useProgram(prog.p); if (prog.u.uTex) gl.uniform1i(prog.u.uTex, 0); if (prog.u.uSkin) gl.uniform1i(prog.u.uSkin, 1); uni(prog, common); };
 
     // background
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
@@ -954,21 +955,29 @@
     requestAnimationFrame(frame);
   }
 
-  const img = new Image();
-  img.onload = () => {
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  const skinTex = gl.createTexture();
+  function upload(t, im, wrap) {
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, im);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);   // beyond the frame: mirrored skin / hair
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  }
+  const load = (src, what) => new Promise((ok, no) => {
+    const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(what); im.src = src;
+  });
+  Promise.all([
+    load(window.FACE_DATA_URI || 'assets/face.jpg', 'assets/face-data.js'),
+    load(window.SKIN_DATA_URI || 'assets/face-skin.jpg', 'assets/skin-data.js'),
+  ]).then(([photo, skinImg]) => {
+    upload(tex, photo, gl.MIRRORED_REPEAT);          // beyond the frame: mirrored skin / hair
+    upload(skinTex, skinImg, gl.CLAMP_TO_EDGE);
     resize();
     addEventListener('resize', resize);
     const ld = document.getElementById('loading');
     ld.style.opacity = '0'; setTimeout(() => ld.remove(), 700);
     requestAnimationFrame(frame);
-  };
-  img.onerror = () => fail('无法加载人脸贴图 assets/face-data.js');
-  img.src = window.FACE_DATA_URI || 'assets/face.jpg';
+  }, (what) => fail('无法加载人脸贴图 ' + what));
 })();
