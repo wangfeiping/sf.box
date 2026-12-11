@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CYBERPUNK // NEURAL GAZE 3D</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: #05070a; color: #9ff;
+    font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+    cursor: crosshair; user-select: none;
+  }
+  #gl { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  .hud {
+    position: fixed; pointer-events: none; font-size: 11px; letter-spacing: .12em;
+    color: rgba(120, 240, 255, .75); text-shadow: 0 0 6px rgba(0, 220, 255, .6);
+  }
+  #hud-tl { top: 18px; left: 20px; line-height: 1.7; }
+  #hud-bl { bottom: 18px; left: 20px; line-height: 1.7; color: rgba(255, 90, 180, .75); text-shadow: 0 0 6px rgba(255, 40, 160, .6); }
+  #toggle {
+    position: fixed; top: 18px; right: 20px; z-index: 2;
+    padding: 10px 18px; font: 600 12px/1 inherit; font-family: inherit; letter-spacing: .18em;
+    color: #0ff; background: rgba(0, 20, 30, .55); border: 1px solid #0ff;
+    clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+    box-shadow: 0 0 14px rgba(0, 255, 255, .35) inset; cursor: pointer; transition: all .2s;
+  }
+  #toggle:hover { background: rgba(0, 255, 255, .15); color: #fff; }
+  #toggle.dots { color: #ff3cac; border-color: #ff3cac; box-shadow: 0 0 14px rgba(255, 60, 172, .4) inset; }
+  #toggle .k { opacity: .5; margin-left: 8px; }
+  #loading {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 13px; letter-spacing: .3em; color: #0ff; background: #05070a; transition: opacity .6s;
+  }
+  #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #f6a; padding: 40px; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<button id="toggle" title="快捷键 D">MODE: REAL<span class="k">[D]</span></button>
+<div class="hud" id="hud-tl">NEURAL-LINK // OPTIC TRACK<br><span id="hud-gaze">GAZE  +0.00 +0.00</span><br><span id="hud-head">HEAD  +0.00</span></div>
+<div class="hud" id="hud-bl">SUBDERMAL CIRCUIT ONLINE<br><span id="hud-state">BLINK -- // LIP --</span></div>
+<div id="loading">INITIALIZING NEURAL LINK…</div>
+<div id="err"></div>
+<script src="assets/face-data.js"></script>
+<script src="assets/face-mesh.js"></script>
+<script src="face.js"></script>
+</body>
+</html>

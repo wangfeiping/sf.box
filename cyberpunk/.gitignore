@@ -1,0 +1,26 @@
+# 操作系统文件
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+*~
+
+# 编辑器和 IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Node.js
+node_modules/
+npm-debug.log*
+
+# 重新生成网格时的中间文件（见 README.md）
+canonical_face_model.obj
+fit.json
+
+# 参考视频及截图等本地素材
+*.mp4
+*.mov
+*.webm
+screenshots/
