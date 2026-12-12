@@ -404,7 +404,7 @@ async function main() {
 
   // ---- interaction
   const NOD = [-.42, .42];         // how far the neck bends back and forward, radians
-  const st = window.__head = { yaw: 0, yawT: 0, vel: 0, zoom: 1, zoomT: 1, mx: 0, my: 0, follow: true, px: 0, py: 0, smileOn: false, smile: 0, nod: null, holdV: 0, blinkT: -1, nextBlink: 2, dbl: false, hold: 0, auto: true, freeze: false, W, eyes, T };
+  const st = window.__head = { yaw: 0, yawT: 0, vel: 0, zoom: 1, zoomT: 1, mx: 0, my: 0, follow: true, smileOn: false, smile: 0, nod: null, holdV: 0, blinkT: -1, nextBlink: 2, dbl: false, hold: 0, auto: true, freeze: false, W, eyes, T };
   const setMouse = (e) => { st.mx = e.clientX / innerWidth * 2 - 1; st.my = 1 - e.clientY / innerHeight * 2; };
   let drag = null; const cv = $('gl');
   addEventListener('pointermove', (e) => { setMouse(e); if (drag) { const dx = e.clientX - drag.x; drag.x = e.clientX; drag.m += Math.abs(dx); st.yawT += dx * .0085; } });
@@ -416,16 +416,8 @@ async function main() {
   const toggleSmile = () => { st.smileOn = !st.smileOn; $('b-smile').classList.toggle('on', st.smileOn); $('b-smile').setAttribute('aria-pressed', st.smileOn); };
   // the pointer disappears over the picture; she keeps looking at where it is
   const toggleCursor = () => { const on = document.body.classList.toggle('nocursor'); $('b-cursor').classList.toggle('on', on); $('b-cursor').setAttribute('aria-pressed', on); };
-  // gaze pad: a miniature of the page that steers the eyes while they do not follow the pointer
-  const pad = $('pad'), dot = pad.firstElementChild;
-  const aim = (x, y) => { st.px = clamp(x, -1, 1); st.py = clamp(y, -1, 1); dot.style.left = (st.px * .5 + .5) * 100 + '%'; dot.style.top = (.5 - st.py * .5) * 100 + '%'; };
-  const padMove = (e) => { const r = pad.getBoundingClientRect(); aim((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
-  pad.addEventListener('pointermove', padMove); pad.addEventListener('pointerdown', (e) => { pad.setPointerCapture(e.pointerId); padMove(e); }); pad.addEventListener('dblclick', () => aim(0, 0));
-  const layoutPad = () => {              // same proportions as the page; above the buttons when there is no room beside them
-    const k = Math.min(220 / innerWidth, 150 / innerHeight), w = innerWidth * k, b = $('bar').getBoundingClientRect(), beside = innerWidth - b.right > w + 24 + 16;
-    pad.style.width = w + 'px'; pad.style.height = innerHeight * k + 'px'; pad.style.bottom = (beside ? innerHeight - b.bottom : innerHeight - b.top + 14) + 'px'; pad.style.right = innerWidth > 880 ? '24px' : '10px'; };
-  const toggleFollow = () => { st.follow = !st.follow; $('b-follow').classList.toggle('on', st.follow); $('b-follow').setAttribute('aria-pressed', st.follow); pad.hidden = st.follow; aim(0, 0); layoutPad(); };
-  const reset = () => { aim(0, 0); st.yawT = Math.round(st.yaw / (2 * Math.PI)) * 2 * Math.PI; st.zoomT = 1; st.nod = null; };
+  const toggleFollow = () => { st.follow = !st.follow; $('b-follow').classList.toggle('on', st.follow); $('b-follow').setAttribute('aria-pressed', st.follow); };
+  const reset = () => { st.yawT = Math.round(st.yaw / (2 * Math.PI)) * 2 * Math.PI; st.zoomT = 1; st.nod = null; };
   // raising or lowering the head by hand pins it there; until then (and after a reset) it follows the cursor a little
   const tilt = (d) => { st.nod = clamp((st.nod ?? U.nod.value) + d, NOD[0], NOD[1]); };
   const holdBtn = (id, key, dir, nudge) => { const b = $(id); b.addEventListener('pointerdown', () => { st[key] = dir; }); for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) b.addEventListener(ev, () => { if (st[key] === dir) st[key] = 0; }); b.addEventListener('click', (e) => { if (e.detail === 0) nudge(); }); };
@@ -436,7 +428,7 @@ async function main() {
 
   function resize() {
     const w = innerWidth, h = innerHeight, dpr = Math.min(window.__DPR || devicePixelRatio || 1, Q.dpr); renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h); if (Q.bloom) bloom.setSize(w * dpr * Q.bloom * 2, h * dpr * Q.bloom * 2);
-    camera.aspect = w / h; camera.updateProjectionMatrix(); bd.material.uniforms.uAsp.value = w / h; layoutPad();
+    camera.aspect = w / h; camera.updateProjectionMatrix(); bd.material.uniforms.uAsp.value = w / h;
   }
   addEventListener('resize', resize); setQuality(0);
 
@@ -454,8 +446,8 @@ async function main() {
     // the point she looks at: under the cursor, floating between her and the viewer
     ray.set(st.mx, st.my, .5).unproject(camera).sub(camera.position).normalize(); const plane = 8 + dist * .16; tgt.copy(camera.position).addScaledVector(ray, (plane - camera.position.z) / ray.z);
     bust.updateMatrixWorld();
-    // not following: a point one metre (100 units) in front of her at eye level, moved around by the pad
-    if (!st.follow) { const a = st.px * .68, p = st.py * (st.py > 0 ? .42 : .50), c = eyes[0].c; tgt.set(Math.sin(a) * Math.cos(p), Math.sin(p), Math.cos(a) * Math.cos(p)).multiplyScalar(100).add(loc.set(0, c.y, c.z)); bust.localToWorld(tgt); }
+    // not following: a point one metre (100 units) from her eyes; the place of the pointer on the page sets the direction, its centre is straight ahead
+    if (!st.follow) { const a = clamp(st.mx, -1, 1) * .68, my = clamp(st.my, -1, 1), p = my * (my > 0 ? .42 : .50), c = eyes[0].c; tgt.set(Math.sin(a) * Math.cos(p), Math.sin(p), Math.cos(a) * Math.cos(p)).multiplyScalar(100).add(loc.set(0, c.y, c.z)); bust.localToWorld(tgt); }
     // head follows the pointer a little on the neck, the eyes do the rest
     loc.copy(tgt); bust.worldToLocal(loc); loc.sub(new T.Vector3(0, 3.5, 4));
     let ay = Math.atan2(loc.x, loc.z), ap = Math.atan2(loc.y, Math.hypot(loc.x, loc.z)); const behind = smooth(1.9, 2.7, Math.abs(ay));
