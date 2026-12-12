@@ -1,0 +1,34 @@
+<!DOCTYPE html><body><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script><script type="module">
+import { FaceLandmarker, FilesetResolver } from '/work/mp/tv/vision_bundle.mjs';
+import * as T from 'three';
+const fs=await FilesetResolver.forVisionTasks('/work/mp/tv/wasm');
+const lm=await FaceLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'/work/mp/face_landmarker.task',delegate:'CPU'},runningMode:'IMAGE',numFaces:1,minFaceDetectionConfidence:.1,minFacePresenceConfidence:.1,outputFaceBlendshapes:true});
+function det(src,W,H){const res=[];
+ for(const [p,sc] of [[0,1],[.3,1],[.6,1],[1,1],[.3,.5],[.6,.5]]){const pad=p*W;const c=document.createElement('canvas');c.width=(W+2*pad)*sc;c.height=(H+2*pad)*sc;const g=c.getContext('2d');g.fillStyle='#223';g.fillRect(0,0,c.width,c.height);g.drawImage(src,pad*sc,pad*sc,W*sc,H*sc);
+ const r=lm.detect(c);if(r.faceLandmarks?.length){res.push({pts:r.faceLandmarks[0].map(q=>[q.x*c.width/sc-pad,q.y*c.height/sc-pad,q.z*c.width/sc]),bs:Object.fromEntries((r.faceBlendshapes?.[0]?.categories||[]).map(k=>[k.categoryName,+k.score.toFixed(2)]))})}}
+ if(!res.length)return null;
+ // median over configs
+ const med=a=>{a=a.slice().sort((x,y)=>x-y);return a[a.length>>1]};
+ const pts=res[0].pts.map((_,i)=>[0,1,2].map(k=>med(res.map(r=>r.pts[i][k]))));
+ let sp=0;for(const r of res)for(let i=0;i<468;i++)sp+=Math.hypot(r.pts[i][0]-pts[i][0],r.pts[i][1]-pts[i][1]);
+ return {W,H,n:res.length,spread:sp/res.length/468,pts,bs:res[0].bs};}
+window.detImg=async u=>{const i=new Image();i.src=u;await i.decode();return det(i,i.naturalWidth,i.naturalHeight)};
+// generic mesh render
+const J=await (await fetch('/work/fit/ict.json')).json();const B=new Float32Array(await (await fetch('/work/fit/ict.bin')).arrayBuffer());
+const R=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});R.setSize(1000,1300);document.body.append(R.domElement);
+window.renderICT=async(yaw,pitch,vertsB64)=>{const n=J.n;let V=B.slice(0,n*3);if(vertsB64){V=new Float32Array(await (await fetch(vertsB64)).arrayBuffer())}
+ const sc=new T.Scene();sc.background=new T.Color(0x334);const g=new T.Group();sc.add(g);
+ const col={M_Face:0xd8a88c,M_BackHead:0x9a7a68,M_ScleraLeft:0xf0f0f0,M_ScleraRight:0xf0f0f0,M_IrisLeft:0x2a1810,M_IrisRight:0x2a1810,M_EyeLashes:0x100c0c};
+ const irisC=[[0,0],[0,0]];
+ for(const m in col){const idx=[];for(const f of J.faces)if(f.m==m)for(let k=2;k<f.v.length;k++)idx.push(f.v[0],f.v[k-1],f.v[k]);
+  const ge=new T.BufferGeometry();ge.setAttribute('position',new T.BufferAttribute(V,3));ge.setIndex(idx);ge.computeVertexNormals();
+  const mat=new T.MeshStandardMaterial({color:col[m],roughness:.6,side:T.DoubleSide});
+  if(m.startsWith('M_Iris')){mat.onBeforeCompile=s=>{};}
+  g.add(new T.Mesh(ge,mat));}
+ // lips + brows tint via vertex colours would help; keep simple
+ const l=new T.DirectionalLight(0xffffff,2.2);l.position.set(-1,1.5,3);sc.add(l,new T.AmbientLight(0xffffff,.9));
+ g.rotation.set(pitch,yaw,0,'YXZ');
+ const cam=new T.PerspectiveCamera(30,1000/1300,1,500);cam.position.set(0,-1,62);cam.lookAt(0,-1,0);R.render(sc,cam);
+ const d=det(R.domElement,1000,1300);if(d)d.png=R.domElement.toDataURL();else console.log('no det');return d;}
+window.ready=1;
+</script></body>

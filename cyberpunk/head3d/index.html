@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cyberpunk 3D Head</title>
+<style>
+  :root { --ink: #cfe3e6; --dim: #7f9a9f; --line: rgba(150, 205, 215, .26); --panel: rgba(5, 12, 15, .62); --hot: #ff4a5c; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #04080a; color: var(--ink); font: 13px/1.5 system-ui, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+  #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  body.drag #gl { cursor: grabbing; }
+  #read { position: fixed; left: 24px; top: 20px; margin: 0; display: grid; grid-template-columns: auto auto; gap: 2px 14px; pointer-events: none; font-variant-numeric: tabular-nums; }
+  #read dt { color: var(--dim); } #read dd { margin: 0; white-space: pre; }
+  #bar { position: fixed; left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; border: 1px solid var(--line); background: var(--panel); backdrop-filter: blur(10px); border-radius: 6px; overflow: hidden; }
+  #bar button { appearance: none; border: 0; border-left: 1px solid var(--line); background: none; color: var(--ink); font: inherit; min-height: 44px; padding: 0 17px; white-space: nowrap; cursor: pointer; user-select: none; touch-action: manipulation; }
+  #bar button:first-child { border-left: 0; }
+  #bar button:hover { background: rgba(150, 205, 215, .12); } #bar button:active { background: rgba(150, 205, 215, .22); }
+  #bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
+  #bar button.on { box-shadow: inset 0 -2px 0 var(--hot); color: #fff; }
+  #bar kbd { font: inherit; color: var(--dim); margin-left: 7px; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #04080a; color: var(--dim); transition: opacity .5s; } #loading.done { opacity: 0; pointer-events: none; }
+  #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 40px; text-align: center; background: #04080a; }
+  @media (max-width: 620px) { #bar kbd { display: none; } #bar button { padding: 0 13px; } #read { left: 16px; top: 14px; } }
+  @media (prefers-reduced-motion: reduce) { #loading { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<dl id="read"><dt>视线</dt><dd id="hud-gaze"></dd><dt>转角</dt><dd id="hud-yaw"></dd></dl>
+<div id="bar" role="toolbar" aria-label="控制">
+  <button id="b-left" type="button">左转<kbd>←</kbd></button>
+  <button id="b-right" type="button">右转<kbd>→</kbd></button>
+  <button id="b-blink" type="button">眨眼<kbd>B</kbd></button>
+  <button id="b-smile" type="button" aria-pressed="false">抿嘴笑<kbd>S</kbd></button>
+  <button id="b-reset" type="button">回正<kbd>R</kbd></button>
+</div>
+<div id="loading">正在加载模型…</div>
+<div id="err" role="alert"></div>
+<script src="assets/head-data.js"></script>
+<script src="assets/texture-data.js"></script>
+<script src="head.js"></script>
+</body>
+</html>

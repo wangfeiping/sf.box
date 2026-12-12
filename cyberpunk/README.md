@@ -1,5 +1,7 @@
 # Cyberpunk // Neural Gaze 3D
 
+> A newer, fully 3D head (real geometry all the way round, free rotation, blink and closed-lip smile) lives in [`head3d/`](head3d/).
+
 An interactive 3D head of the cyberpunk girl from the reference video (circuit implant on the cheek),
 in plain WebGL2 with no dependencies. Open `index.html` directly in a browser (Chrome, Edge, Firefox, Safari 15+).
 
