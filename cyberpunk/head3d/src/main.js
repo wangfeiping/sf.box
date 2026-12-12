@@ -21,7 +21,7 @@ const loadTex = (uri, srgb) => new Promise((res, rej) => new T.TextureLoader().l
 }, undefined, rej));
 
 // ------------------------------------------------------------------ head turning on the neck (shared by every shader)
-const U = { turn: { value: 0 }, nod: { value: 0 }, time: { value: 0 }, led: { value: 1 }, wind: { value: new T.Vector2() }, thick: { value: 1 }, view: { value: new T.Vector3(0, 0, 0) }, side: { value: 0 } };
+const U = { turn: { value: 0 }, nod: { value: 0 }, time: { value: 0 }, led: { value: 1 }, wind: { value: new T.Vector2() }, thick: { value: 1 }, view: { value: new T.Vector3(0, 0, 0) }, side: { value: 0 }, inside: { value: 0 } };
 const PIVOT = new T.Vector3(0, -5, 0);
 const TURN = /* glsl */`
 uniform float uTurn; uniform float uNod;
@@ -33,6 +33,11 @@ vec3 turnDir(vec3 v, float w){
 }
 vec3 turnPos(vec3 p){ vec3 c = vec3(0., -5., 0.); return turnDir(p - c, headW(p.y)) + c; }
 `;
+// The back of the head is sliced off behind the ears, along a plane that leans forward towards the chest.
+// Everything with cutD < 0 (measured on the unturned model) is gone.
+const CUT = { slope: .312, off: 2.733 };
+const cutD = (y, z) => z + CUT.slope * y + CUT.off;
+const CUTG = `float cutD(vec3 p){ return p.z + ${CUT.slope.toFixed(4)} * p.y + ${CUT.off.toFixed(4)}; }\n`;
 function withTurn(sh) {
   sh.uniforms.uTurn = U.turn; sh.uniforms.uNod = U.nod;
   sh.vertexShader = TURN + sh.vertexShader
@@ -53,15 +58,15 @@ const SSS = T.ShaderChunk.lights_physical_pars_fragment.replace(
    vec3 wr = uSkin * vec3(.34, .13, .07);
    vec3 irradiance = pow( clamp( (vec3(ndl) + wr) / (1. + wr), 0., 1. ), 1. + wr ) * directLight.color;`);
 function skinMaterial(map, mask, kind) {
-  const m = new T.MeshPhysicalMaterial({ map, roughness: .5, metalness: 0, bumpMap: kind === 'back' ? null : mask, bumpScale: .8, specularIntensity: .75, envMapIntensity: .55 });
+  const m = new T.MeshPhysicalMaterial({ side: kind === 'relief' ? T.FrontSide : T.DoubleSide, map, roughness: .5, metalness: 0, bumpMap: kind === 'back' ? null : mask, bumpScale: .8, specularIntensity: .75, envMapIntensity: .55 });
   if (kind === 'back') m.map = null;
   m.onBeforeCompile = (sh) => {
     withTurn(sh);
-    sh.uniforms.uLed = U.led; sh.uniforms.uTime = U.time; sh.uniforms.uMask = { value: mask }; sh.uniforms.uSkin = { value: 1 }; sh.uniforms.uLight = LIGHT; sh.uniforms.uTone = U.tone; sh.uniforms.uView = U.view; sh.uniforms.uSide = U.side;
+    sh.uniforms.uLed = U.led; sh.uniforms.uTime = U.time; sh.uniforms.uMask = { value: mask }; sh.uniforms.uSkin = { value: 1 }; sh.uniforms.uLight = LIGHT; sh.uniforms.uTone = U.tone; sh.uniforms.uView = U.view; sh.uniforms.uSide = U.side; sh.uniforms.uInside = U.inside;
     sh.vertexShader = sh.vertexShader.replace('void main() {', 'attribute vec2 aux; varying vec2 vAux; varying vec3 vP;\nvoid main() {\n vAux = aux; vP = position;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        ${FILM} uniform float uLed, uTime, uSkin; uniform sampler2D uMask, uTone; uniform vec3 uView; uniform float uSide;
+        ${FILM} uniform float uLed, uTime, uSkin; uniform sampler2D uMask, uTone; uniform vec3 uView; uniform float uSide, uInside;
         vec3 tone(float i, vec2 uv){ float n = ${info.angles.length.toFixed(1)}, e = .5 / 128.; vec2 q = vec2((i + clamp(uv.x, e, 1. - e)) / n, uv.y); return (texture2D(uTone, q).rgb - .5) * 3.; } varying vec2 vAux; varying vec3 vP;
         float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
@@ -71,6 +76,8 @@ function skinMaterial(map, mask, kind) {
       .replace('#include <map_fragment>', `#include <map_fragment>
         ${kind === 'back' ? 'gMask = vec3(0., 0., .5); diffuseColor.rgb = mix(vec3(.375, .245, .185), vec3(.0045, .0046, .0055), smoothstep(-7.5, -5.5, vP.y - .35 * max(0., -vP.z)));' : 'gMask = texture2D(uMask, vMapUv).rgb;'}
         gHard = ${kind === 'relief' ? 'smoothstep(.15, .6, gMask.g)' : 'smoothstep(.3, .8, gMask.g)'};
+        if (vP.z + ${CUT.slope.toFixed(4)} * vP.y + ${CUT.off.toFixed(4)} < 0.) discard;
+        if (!gl_FrontFacing && uInside < .5) discard;      // the hollow is only drawn when the opening faces the viewer
         float ao = clamp(vAux.y, .02, 1.);
         float sc = ${kind === 'back' ? 'smoothstep(-7.5, -5.5, vP.y - .35 * max(0., -vP.z))' : kind === 'relief' ? '0.' : 'smoothstep(.45, .95, vAux.x) * (1. - gHard)'};
         ${kind === 'face' ? 'diffuseColor.rgb = mix(diffuseColor.rgb, min(diffuseColor.rgb, vec3(.0045, .0046, .0055)), sc);' : ''}
@@ -95,6 +102,11 @@ function skinMaterial(map, mask, kind) {
         ${kind === 'back' ? '' : 'if (uView.z > 0.) skinC *= exp(mix(mix(tone(uView.x, vMapUv), tone(uView.x + 1., vMapUv), uView.y), .5 * (tone(uView.x + 1., vMapUv) + tone(uView.x + 1., vec2(1. - vMapUv.x, vMapUv.y))), uSide) * uView.z * smoothstep(.08, .5, ao) * nk_);'}
         vec3 hardC = diffuseColor.rgb * (Ls * .55 + .10) * mix(.35, 1., occ) + min(sp, vec3(.5)) * grz * .30;
         outgoingLight = mix(skinC + min(sp, vec3(.5)) * grz * occ * .05 * (1. - max(sc, cloth)), hardC, gHard) + totalEmissiveRadiance;
+        if (!gl_FrontFacing) {      // edge of the shell, between the skin and the lining
+          float deep = vP.z + ${CUT.slope.toFixed(4)} * vP.y + ${CUT.off.toFixed(4)};
+          vec3 nI = -normalize(vNormal);
+          outgoingLight = vec3(.30, .205, .165) * (film(nI) * .8 + .05) * mix(1., .30, smoothstep(0., 15., deep)) * mix(.55, 1., max(0., dot(nI, normalize(vViewPosition))));
+        }
         #include <opaque_fragment>`)
       .replace('#include <emissivemap_fragment>', `
         ${kind === 'back' ? '' : `float seed = floor(vMapUv.x * 46.) + floor(vMapUv.y * 46.) * 7.;
@@ -125,6 +137,12 @@ function eyeMaterial(lid) {
       float h1(float n){ return fract(sin(n) * 43758.5453); }
       float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); float a = dot(i, vec2(1., 57.)); return mix(mix(h1(a), h1(a+1.), f.x), mix(h1(a+57.), h1(a+58.), f.x), f.y); }
       void main(){
+        if (vL.z < -.05) {                     // the back of the ball, seen from inside the shell: no iris
+          vec3 nb = normalize(vN); float fb = max(0., -dot(nb, normalize(vE)));
+          gl_FragColor = vec4(vec3(.36, .29, .26) * (film(nb) * .75 + .035) * .62 * mix(.3, 1., fb), 1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          return; }
         float r0 = length(vL.xy);
         // refraction: look through the cornea onto an iris plane that lies deeper
         vec3 rd = refract(normalize(vVL), normalize(vec3(vL.xy * .55, 1.)), 1. / 1.336);
@@ -160,25 +178,25 @@ function eyeMaterial(lid) {
 function hairMesh(lights) {
   const P = unq('hair'), M = arr('hmeta'), G = info.SEG, n = M.length / 4;
   const pos = new Float32Array(n * G * 6), tan = new Float32Array(n * G * 6), at = new Float32Array(n * G * 8), idx = new Uint32Array(n * (G - 1) * 6);
-  let k = 0; const order = []; for (let s = 0; s < n; s++) if (M[s * 4 + 3]) order.push(s); for (let s = 0; s < n; s++) if (!M[s * 4 + 3]) order.push(s);
-  for (const s of order) for (let j = 0; j < G; j++) {
+  let k = 0; const ends = []; const order = []; for (let s = 0; s < n; s++) if (M[s * 4 + 3]) order.push(s); for (let s = 0; s < n; s++) if (!M[s * 4 + 3]) order.push(s);
+  for (const s of order) { for (let j = 0; j < G; j++) {
     const o = (s * G + j) * 3, a = (s * G + Math.max(0, j - 1)) * 3, b = (s * G + Math.min(G - 1, j + 1)) * 3;
     for (let e = 0; e < 2; e++) {
       const v = (s * G + j) * 2 + e;
       for (let c = 0; c < 3; c++) { pos[v * 3 + c] = P[o + c]; tan[v * 3 + c] = P[b + c] - P[a + c]; }
       at[v * 4] = (e ? 1 : -1) * M[s * 4]; at[v * 4 + 1] = j / (G - 1); at[v * 4 + 2] = M[s * 4 + 1]; at[v * 4 + 3] = M[s * 4 + 2] + (M[s * 4 + 3] ? 2 : 0);
     }
-    if (j < G - 1) { const v = (s * G + j) * 2; idx.set([v, v + 1, v + 2, v + 2, v + 1, v + 3], k); k += 6; }
-  }
+    if (j < G - 1 && Math.max(cutD(P[o + 1], P[o + 2]), cutD(P[o + 4], P[o + 5])) > 0) { const v = (s * G + j) * 2; idx.set([v, v + 1, v + 2, v + 2, v + 1, v + 3], k); k += 6; }
+  } ends.push(k); }
   const g = new T.BufferGeometry();
-  g.setAttribute('position', new T.BufferAttribute(pos, 3)); g.setAttribute('tang', new T.BufferAttribute(tan, 3)); g.setAttribute('at', new T.BufferAttribute(at, 4)); g.setIndex(new T.BufferAttribute(idx, 1));
+  g.setAttribute('position', new T.BufferAttribute(pos, 3)); g.setAttribute('tang', new T.BufferAttribute(tan, 3)); g.setAttribute('at', new T.BufferAttribute(at, 4)); g.setIndex(new T.BufferAttribute(idx.slice(0, k), 1));
   const body = /* glsl */`
     attribute vec3 tang; attribute vec4 at; uniform float uTime; uniform vec2 uWind; uniform float uThick;
-    varying vec3 vT; varying vec3 vW; varying vec4 vA; varying vec3 vN;
-    ${TURN}
+    varying vec3 vT; varying vec3 vW; varying vec4 vA; varying vec3 vN; varying float vC;
+    ${TURN} ${CUTG}
     vec4 strand(){
       float loose = step(1.5, at.w), t = at.y;
-      vec3 p = turnPos(position);
+      vec3 p = turnPos(position); vC = cutD(position);
       float f = t * t * (.35 + .65 * at.z) * (loose > .5 ? 1.5 : 1.);
       float ph = at.z * 6.28 + position.y * .12;
       p.x += f * (sin(uTime * .9 + ph) * .16 + sin(uTime * 2.1 + ph * 1.7) * .06 + uWind.x);
@@ -189,7 +207,7 @@ function hairMesh(lights) {
       vec4 wp = modelMatrix * vec4(p, 1.); vW = wp.xyz;
       vec4 mv = viewMatrix * wp; vec3 tv = normalize((viewMatrix * vec4(vT, 0.)).xyz);
       vec3 sd = cross(tv, normalize(mv.xyz)); sd /= max(.2, length(sd));
-      float w = at.x * mix(uThick, 1., loose) * (1. - .8 * pow(t, 3.)) * smoothstep(-.02, .10, t);
+      float w = at.x * mix(uThick, 1., loose) * (1. - .8 * pow(t, 3.)) * smoothstep(-.012, .03, t);
       mv.xyz += sd * w; return mv;
     }`;
   const uni = { uTurn: U.turn, uNod: U.nod, uTime: U.time, uWind: U.wind, uThick: U.thick, uKey: { value: lights.key }, uRim: { value: lights.rim }, uRed: { value: lights.red }, uLight: LIGHT };
@@ -197,9 +215,10 @@ function hairMesh(lights) {
     uniforms: uni, side: T.DoubleSide,
     vertexShader: body + 'void main(){ gl_Position = projectionMatrix * strand(); }',
     fragmentShader: /* glsl */`
-      varying vec3 vT; varying vec3 vW; varying vec4 vA; varying vec3 vN; uniform vec3 uKey, uRim, uRed; ${FILM}
+      varying vec3 vT; varying vec3 vW; varying vec4 vA; varying vec3 vN; varying float vC; uniform vec3 uKey, uRim, uRed; ${FILM}
       float spec(vec3 T, vec3 V, vec3 L, float e){ float d = dot(T, normalize(V + L)); return pow(max(0., 1. - d * d), e * .5) * smoothstep(-1., 0., d); }
       void main(){
+        if (vC < 0.) discard;
         vec3 V = normalize(cameraPosition - vW); float loose = step(1.5, vA.w), lay = vA.w - 2. * loose;
         vec3 T1 = normalize(vT + vN * (vA.z - .5) * .22), T2 = normalize(vT + vN * ((vA.z - .5) * .3 - .10));
         float occ = mix(.25, 1., lay * lay) * mix(.6, 1., smoothstep(0., .12, vA.y)); occ = max(occ, loose * .9);
@@ -218,8 +237,23 @@ function hairMesh(lights) {
   const mesh = new T.Mesh(g, m); mesh.frustumCulled = false; mesh.castShadow = true;
   mesh.customDepthMaterial = new T.ShaderMaterial({ uniforms: uni, side: T.DoubleSide, vertexShader: body + 'varying vec2 vZ; void main(){ gl_Position = projectionMatrix * strand(); vZ = gl_Position.zw; }',
     fragmentShader: '#include <packing>\nvarying vec2 vZ; varying vec4 vA; void main(){ if (vA.w > 1.5) discard; gl_FragColor = packDepthToRGBA(.5 * vZ.x / vZ.y + .5); }' });
-  mesh.userData.amount = (f) => g.setDrawRange(0, Math.round(n * f) * (G - 1) * 6);
+  mesh.userData.amount = (f) => g.setDrawRange(0, ends[Math.max(0, Math.round(n * f) - 1)]);
   return mesh;
+}
+
+// ------------------------------------------------------------------ the hollow behind the face
+function liningMesh(geo) {            // inner wall of the shell: the same surface, moved inwards, seen from behind
+  const m = new T.ShaderMaterial({ side: T.BackSide, uniforms: { uTurn: U.turn, uNod: U.nod, uLight: LIGHT },
+    vertexShader: TURN + CUTG + 'varying vec3 vN, vV; varying float vC; void main(){ vec3 q = position - normal * .2; vC = cutD(q); float w = headW(position.y); vec4 p = modelViewMatrix * vec4(turnPos(q), 1.); vV = -p.xyz; vN = normalMatrix * turnDir(-normal, w); gl_Position = projectionMatrix * p; }',
+    fragmentShader: FILM + /* glsl */`varying vec3 vN, vV; varying float vC;
+      void main(){ if (vC < 0.) discard; vec3 N = normalize(vN), V = normalize(vV);
+        float deep = smoothstep(0., 16., vC), f = max(0., dot(N, V));
+        vec3 c = vec3(.30, .205, .165) * (film(N) * .75 + .035) * mix(1., .42, deep) * mix(.45, 1., f);
+        gl_FragColor = vec4(c, 1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }` });
+  const q = new T.Mesh(geo, m); q.frustumCulled = false; return q;
 }
 
 // ------------------------------------------------------------------ surroundings
@@ -308,7 +342,30 @@ async function main() {
   });
   // lid rims, for the contact shadow on the eyeballs
   for (const e of eyes) { let up = -1, lo = -1, bu = 1e9, bl = 1e9; for (let i = 0; i < S; i++) { const x = base[i * 3] - e.c.x, y = base[i * 3 + 1] - e.c.y, z = base[i * 3 + 2] - e.c.z, d = Math.hypot(x, y, z) - e.R; if (z < .6 || Math.abs(x) > .22 || d > .22) continue; if (y > .02 && y < bu) { bu = y; up = i; } if (y < .02 && -y < bl) { bl = -y; lo = i; } } e.up = up; e.lo = lo; }
+  const lining = liningMesh(headG); bust.add(lining);
   const hair = hairMesh({ key: key.position, rim: rim.position, red: red.position }); bust.add(hair);
+
+  // The fitted mesh has a kinked fold above each eye that turns into a dark diagonal band when the lid
+  // moves: light the upper lids with softened normals instead, and drop the occlusion baked for the open eye.
+  const lidV = [], lidW = [], lidN = [], lidE = [];
+  { const w = new Float32Array(S), drop = new Float32Array(S); for (const q of morphs) if (/^blink/.test(q.name)) for (let i = 0; i < q.idx.length; i++) if (q.idx[i] < S) drop[q.idx[i]] = Math.max(drop[q.idx[i]], -q.val[i * 3 + 1]);
+    for (const e of eyes) for (let i = 0; i < S; i++) { const x = (base[i * 3] - e.c.x) * e.side, y = base[i * 3 + 1] - e.c.y, z = base[i * 3 + 2] - e.c.z; if (z < -.2) continue;
+      w[i] = Math.max(w[i], Math.max(smooth(-.05, .12, y), smooth(.04, .16, drop[i])) * smooth(2.1, 1.35, y) * smooth(2.5, 1.7, Math.abs(x))); }
+    const id = new Map(); for (let i = 0; i < S; i++) if (w[i] > .01) { id.set(i, lidV.length); lidV.push(i); lidW.push(w[i]); lidE.push(base[i * 3] * eyes[0].c.x > 0 ? 0 : 1); lidN.push(new Set()); }
+    for (let t = 0; t < triV.length; t += 3) for (let k = 0; k < 3; k++) { const a = id.get(triV[t + k]); if (a !== undefined) { lidN[a].add(triV[t + (k + 1) % 3]); lidN[a].add(triV[t + (k + 2) % 3]); } }
+    for (let i = 0; i < lidN.length; i++) lidN[i] = [...lidN[i]];
+    for (let i = 0; i < rv.length; i++) { const k = w[rv[i]]; if (k > 0) aux[i * 2 + 1] = aux[i * 2 + 1] + (Math.max(aux[i * 2 + 1], .55) - aux[i * 2 + 1]) * k; } headG.attributes.aux.needsUpdate = true; }
+  const lidT = new Float32Array(lidV.length * 3);
+  function smoothLids() {
+    for (let it = 0; it < 16; it++) {
+      for (let j = 0; j < lidV.length; j++) { let x = 0, y = 0, z = 0; for (const n of lidN[j]) { x += nrm[n * 3]; y += nrm[n * 3 + 1]; z += nrm[n * 3 + 2]; } const l = Math.hypot(x, y, z) || 1, o = lidV[j] * 3, k = lidW[j] * .7; lidT[j * 3] = nrm[o] * (1 - k) + x / l * k; lidT[j * 3 + 1] = nrm[o + 1] * (1 - k) + y / l * k; lidT[j * 3 + 2] = nrm[o + 2] * (1 - k) + z / l * k; }
+      for (let j = 0; j < lidV.length; j++) { const o = lidV[j] * 3, l = Math.hypot(lidT[j * 3], lidT[j * 3 + 1], lidT[j * 3 + 2]) || 1; nrm[o] = lidT[j * 3] / l; nrm[o + 1] = lidT[j * 3 + 1] / l; nrm[o + 2] = lidT[j * 3 + 2] / l; }
+    }
+    // ... and mostly as one surface, so that the strip over the eyeball does not catch the key light on its own
+    const M = [[0, 0, 0], [0, 0, 0]]; for (let j = 0; j < lidV.length; j++) for (let k = 0; k < 3; k++) M[lidE[j]][k] += nrm[lidV[j] * 3 + k] * lidW[j];
+    for (const v of M) { const l = Math.hypot(...v) || 1; for (let k = 0; k < 3; k++) v[k] /= l; }
+    for (let j = 0; j < lidV.length; j++) { const o = lidV[j] * 3, v = M[lidE[j]], k = lidW[j] ** 1.5 * .5, x = nrm[o] * (1 - k) + v[0] * k, y = nrm[o + 1] * (1 - k) + v[1] * k, z = nrm[o + 2] * (1 - k) + v[2] * k, l = Math.hypot(x, y, z) || 1; nrm[o] = x / l; nrm[o + 1] = y / l; nrm[o + 2] = z / l; }
+  }
 
   // ---- deformation on the CPU: 11k vertices, only when an expression changes
   let last = '';
@@ -320,6 +377,7 @@ async function main() {
     nrm.fill(0); const c = cur;
     for (let t = 0; t < triV.length; t += 3) { const a = triV[t] * 3, b = triV[t + 1] * 3, d = triV[t + 2] * 3; const ux = c[b] - c[a], uy = c[b + 1] - c[a + 1], uz = c[b + 2] - c[a + 2], vx = c[d] - c[a], vy = c[d + 1] - c[a + 1], vz = c[d + 2] - c[a + 2]; const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx; nrm[a] += x; nrm[a + 1] += y; nrm[a + 2] += z; nrm[b] += x; nrm[b + 1] += y; nrm[b + 2] += z; nrm[d] += x; nrm[d + 1] += y; nrm[d + 2] += z; }
     for (let i = 0; i < S; i++) { const l = Math.hypot(nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]) || 1; nrm[i * 3] /= l; nrm[i * 3 + 1] /= l; nrm[i * 3 + 2] /= l; }
+    smoothLids();
     for (let i = 0; i < rv.length; i++) { const v = rv[i] * 3; hp[i * 3] = c[v]; hp[i * 3 + 1] = c[v + 1]; hp[i * 3 + 2] = c[v + 2]; hn[i * 3] = nrm[v]; hn[i * 3 + 1] = nrm[v + 1]; hn[i * 3 + 2] = nrm[v + 2]; }
     for (let i = 0; i < RN; i++) { const a = rt[i * 3] * 3, b = rt[i * 3 + 1] * 3, d = rt[i * 3 + 2] * 3, l = rb[i * 2], m = rb[i * 2 + 1], n = 1 - l - m, h = rh[i]; for (let k = 0; k < 3; k++) rp[i * 3 + k] = l * (c[a + k] + nrm[a + k] * h) + m * (c[b + k] + nrm[b + k] * h) + n * (c[d + k] + nrm[d + k] * h); }
     rn.fill(0); for (let t = 0; t < ri.length; t += 3) { const a = ri[t] * 3, b = ri[t + 1] * 3, d = ri[t + 2] * 3; const ux = rp[b] - rp[a], uy = rp[b + 1] - rp[a + 1], uz = rp[b + 2] - rp[a + 2], vx = rp[d] - rp[a], vy = rp[d + 1] - rp[a + 1], vz = rp[d + 2] - rp[a + 2]; const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx; for (const o of [a, b, d]) { rn[o] += x; rn[o + 1] += y; rn[o + 2] += z; } }
@@ -345,7 +403,8 @@ async function main() {
   function draw() { if (frameNo++ % Q.every === 0) renderer.shadowMap.needsUpdate = true; composer.render(); }
 
   // ---- interaction
-  const st = window.__head = { yaw: 0, yawT: 0, vel: 0, zoom: 1, zoomT: 1, mx: 0, my: 0, smileOn: false, smile: 0, smileAuto: 0, nextSmile: 5, blinkT: -1, nextBlink: 2, dbl: false, hold: 0, auto: true, freeze: false, W, eyes, T };
+  const NOD = [-.42, .42];         // how far the neck bends back and forward, radians
+  const st = window.__head = { yaw: 0, yawT: 0, vel: 0, zoom: 1, zoomT: 1, mx: 0, my: 0, smileOn: false, smile: 0, nod: null, holdV: 0, blinkT: -1, nextBlink: 2, dbl: false, hold: 0, auto: true, freeze: false, W, eyes, T };
   const setMouse = (e) => { st.mx = e.clientX / innerWidth * 2 - 1; st.my = 1 - e.clientY / innerHeight * 2; };
   let drag = null; const cv = $('gl');
   addEventListener('pointermove', (e) => { setMouse(e); if (drag) { const dx = e.clientX - drag.x; drag.x = e.clientX; drag.m += Math.abs(dx); st.yawT += dx * .0085; } });
@@ -354,12 +413,15 @@ async function main() {
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', () => { drag = null; document.body.classList.remove('drag'); });
   cv.addEventListener('wheel', (e) => { e.preventDefault(); st.zoomT = clamp(st.zoomT * Math.exp(e.deltaY * .001), .45, 1.12); }, { passive: false });
   const blink = () => { if (st.blinkT < 0) st.blinkT = 0; };
-  const toggleSmile = () => { st.smileOn = !st.smileOn; $('b-smile').classList.toggle('on', st.smileOn); $('b-smile').setAttribute('aria-pressed', st.smileOn); if (!st.smileOn) { st.smileAuto = 0; st.nextSmile = clock + 9; } };
-  const reset = () => { st.yawT = Math.round(st.yaw / (2 * Math.PI)) * 2 * Math.PI; st.zoomT = 1; };
-  const holdBtn = (id, dir) => { const b = $(id); b.addEventListener('pointerdown', () => { st.hold = dir; }); for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) b.addEventListener(ev, () => { if (st.hold === dir) st.hold = 0; }); b.addEventListener('click', (e) => { if (e.detail === 0) st.yawT += dir * .4; }); };
-  holdBtn('b-left', -1); holdBtn('b-right', 1); $('b-blink').onclick = blink; $('b-smile').onclick = toggleSmile; $('b-reset').onclick = reset;
-  addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase(); if (k === 'arrowleft') st.hold = -1; else if (k === 'arrowright') st.hold = 1; else if (k === 'b') blink(); else if (k === 's' && !e.repeat) toggleSmile(); else if (k === 'r') reset(); });
-  addEventListener('keyup', (e) => { if (/^Arrow(Left|Right)$/.test(e.key)) st.hold = 0; });
+  const toggleSmile = () => { st.smileOn = !st.smileOn; $('b-smile').classList.toggle('on', st.smileOn); $('b-smile').setAttribute('aria-pressed', st.smileOn); };
+  const reset = () => { st.yawT = Math.round(st.yaw / (2 * Math.PI)) * 2 * Math.PI; st.zoomT = 1; st.nod = null; };
+  // raising or lowering the head by hand pins it there; until then (and after a reset) it follows the cursor a little
+  const tilt = (d) => { st.nod = clamp((st.nod ?? U.nod.value) + d, NOD[0], NOD[1]); };
+  const holdBtn = (id, key, dir, nudge) => { const b = $(id); b.addEventListener('pointerdown', () => { st[key] = dir; }); for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) b.addEventListener(ev, () => { if (st[key] === dir) st[key] = 0; }); b.addEventListener('click', (e) => { if (e.detail === 0) nudge(); }); };
+  holdBtn('b-left', 'hold', -1, () => { st.yawT -= .4; }); holdBtn('b-right', 'hold', 1, () => { st.yawT += .4; }); holdBtn('b-up', 'holdV', -1, () => tilt(-.12)); holdBtn('b-down', 'holdV', 1, () => tilt(.12)); $('b-blink').onclick = blink; $('b-smile').onclick = toggleSmile; $('b-reset').onclick = reset;
+  addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase(); if (k === 'arrowleft') st.hold = -1; else if (k === 'arrowright') st.hold = 1; else if (k === 'arrowup') { st.holdV = -1; e.preventDefault(); } else if (k === 'arrowdown') { st.holdV = 1; e.preventDefault(); } else if (k === 'b') blink(); else if (k === 's' && !e.repeat) toggleSmile(); else if (k === 'r') reset(); });
+  addEventListener('keyup', (e) => { if (/^Arrow(Left|Right)$/.test(e.key)) st.hold = 0; if (/^Arrow(Up|Down)$/.test(e.key)) st.holdV = 0; });
+  addEventListener('blur', () => { st.hold = st.holdV = 0; });
 
   function resize() {
     const w = innerWidth, h = innerHeight, dpr = Math.min(window.__DPR || devicePixelRatio || 1, Q.dpr); renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h); if (Q.bloom) bloom.setSize(w * dpr * Q.bloom * 2, h * dpr * Q.bloom * 2);
@@ -374,7 +436,7 @@ async function main() {
   function step(dt) {
     clock += dt; U.time.value = clock;
     // turntable
-    st.yawT += st.hold * dt * 1.4; st.yaw = damp(st.yaw, st.yawT, 9, dt); st.zoom = damp(st.zoom, st.zoomT, 8, dt);
+    st.yawT += st.hold * dt * 1.4; if (st.holdV) tilt(st.holdV * dt * .6); st.yaw = damp(st.yaw, st.yawT, 9, dt); st.zoom = damp(st.zoom, st.zoomT, 8, dt);
     bust.rotation.y = st.yaw; bd.material.uniforms.uYaw.value = Math.sin(st.yaw);
     const portrait = clamp(.82 / camera.aspect, 1, 1.32); const dist = 79 * st.zoom * portrait; const ty = T.MathUtils.lerp(1.8, -1.0, clamp((st.zoom - .45) / .55, 0, 1)) + (portrait - 1) * 11; camera.position.set(0, ty + .4, dist); camera.lookAt(0, ty, 0); camera.updateMatrixWorld(); if (st.view) st.view(bust, camera); for (const o of [hair, relief, lash, ...eyes.map((e) => e.m)]) o.visible = !st.bare;
 
@@ -384,17 +446,19 @@ async function main() {
     bust.updateMatrixWorld(); loc.copy(tgt); bust.worldToLocal(loc); loc.sub(new T.Vector3(0, 3.5, 4));
     let ay = Math.atan2(loc.x, loc.z), ap = Math.atan2(loc.y, Math.hypot(loc.x, loc.z)); const behind = smooth(1.9, 2.7, Math.abs(ay));
     const ht = clamp(ay * .42, -.42, .42) * (1 - behind) + Math.sin(clock * .43) * .012, hn_ = -clamp(ap * .38, -.16, .2) * (1 - behind) + Math.sin(clock * .61) * .008;
-    U.turn.value = damp(U.turn.value, st.noTurn ? 0 : ht, 3.2, dt); U.nod.value = damp(U.nod.value, st.noTurn ? 0 : hn_, 3.2, dt);
+    U.turn.value = damp(U.turn.value, st.noTurn ? 0 : ht, 3.2, dt); U.nod.value = damp(U.nod.value, st.noTurn ? 0 : st.nod ?? hn_, st.nod === null ? 3.2 : 9, dt);
     const tv = (U.turn.value + st.yaw - turnPrev) / Math.max(dt, 1e-3); turnPrev = U.turn.value + st.yaw; U.wind.value.x = damp(U.wind.value.x, clamp(-tv * .35, -1.2, 1.2), 5, dt);
     headPivot.position.copy(PIVOT); headPivot.rotation.set(U.nod.value, U.turn.value, 0, 'YXZ'); headPivot.updateMatrixWorld(true);
+
+    // can the viewer see into the cut? (the plane bends with the neck, so ask both ends of it)
+    { const a = loc.copy(camera.position).applyMatrix4(inv.copy(headPivot.matrixWorld).invert()).add(PIVOT), da = cutD(a.y, a.z); const b = bust.worldToLocal(loc.copy(camera.position)), db = cutD(b.y, b.z); U.inside.value = Math.min(da, db) < 0 ? 1 : 0; cav.visible = !U.inside.value; lining.visible = !cav.visible; }
 
     // blink
     if (!st.freeze) { if (st.blinkT < 0 && clock > st.nextBlink) st.blinkT = 0; }
     let bl = 0; if (st.blinkT >= 0) { bl = blinkCurve(st.blinkT); st.blinkT += dt; if (st.blinkT > .34) { st.blinkT = -1; if (!st.dbl && Math.random() < .2) { st.dbl = true; st.nextBlink = clock + .08; } else { st.dbl = false; st.nextBlink = clock + 2 + Math.random() * 4; } } }
     if (st.forceBlink != null) bl = st.forceBlink;
-    // closed-lip smile: on demand, and now and then by herself
-    if (!st.freeze && !st.smileOn && clock > st.nextSmile) { st.smileAuto = st.smileAuto ? 0 : .8; st.nextSmile = clock + (st.smileAuto ? 3.2 : 8 + Math.random() * 6); }
-    st.smile = damp(st.smile, st.smileOn ? 1 : st.smileAuto, 4.2, dt);
+    // closed-lip smile: only while the button is on
+    st.smile = damp(st.smile, st.smileOn ? 1 : 0, 4.2, dt);
 
     // which of the filmed angles is nearest to this one
     { const c = loc.copy(camera.position).applyMatrix4(inv.copy(headPivot.matrixWorld).invert()), a = -Math.atan2(c.x, c.z), A = info.angles; let i = 0; while (i < A.length - 2 && a > A[i + 1]) i++;
@@ -414,7 +478,7 @@ async function main() {
     deform();
     for (const e of eyes) { if (e.up < 0) continue; const f = (i) => { const v = new T.Vector3(cur[i * 3] - e.c.x, cur[i * 3 + 1] - e.c.y, cur[i * 3 + 2] - e.c.z).applyQuaternion(e.m.quaternion.clone().invert()); return v.y; }; e.lid.value.set(f(e.up), f(e.lo), 0, 1); }
   }
-  const hud = $('hud-gaze'), hud2 = $('hud-yaw'); let ht = 0, prevRaw = performance.now(), acc = 0, cnt = 0;
+  const hud = $('hud-gaze'), hud2 = $('hud-yaw'), hud3 = $('hud-nod'); let ht = 0, prevRaw = performance.now(), acc = 0, cnt = 0;
   function govern(ms) {           // step down while the picture is not smooth; background tabs do not count
     if (document.hidden || ms > 1500) { acc = cnt = 0; return; }
     acc += ms; cnt++; if (cnt < 12 || acc < 700) return;
@@ -422,7 +486,7 @@ async function main() {
   }
   function frame(now) {
     const dt = Math.min(.05, (now - prev) / 1000); prev = now; const raw = now - prevRaw; prevRaw = now; step(dt); draw(); govern(raw);
-    if (now - ht > 100) { ht = now; const d = (x) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(1).padStart(4, '0') + '°'; hud.textContent = `${d(eyes[0].yaw / DEG)} ${d(eyes[0].pitch / DEG)}`; let y = (st.yaw / DEG) % 360; if (y > 180) y -= 360; if (y < -180) y += 360; hud2.textContent = d(y); }
+    if (now - ht > 100) { ht = now; const d = (x) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(1).padStart(4, '0') + '°'; hud.textContent = `${d(eyes[0].yaw / DEG)} ${d(eyes[0].pitch / DEG)}`; let y = (st.yaw / DEG) % 360; if (y > 180) y -= 360; if (y < -180) y += 360; hud2.textContent = d(y); hud3.textContent = d(-U.nod.value / DEG) + (st.nod === null ? '' : '  已固定'); }
     requestAnimationFrame(frame);
   }
   window.__step = (n, dt = 1 / 30) => { for (let i = 0; i < n; i++) step(dt); renderer.shadowMap.needsUpdate = true; composer.render(); };

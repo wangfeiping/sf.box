@@ -22,7 +22,7 @@ for k in ('f06','f00','f20'):
     col=skin*(1-hw[:,None])+hard*hw[:,None];fin=fin*(1-w[:,None])+col*w[:,None]
     e=enc(I);M,m_=e.max(1),e.min(1);led=ss(.55,.85,M)*ss(.28,.5,(M-m_)/np.maximum(M,1e-3))*(((e[:,2]==M)&(e[:,2]>e[:,0]*1.35))|((e[:,0]==M)&(e[:,0]>e[:,1]*1.6)&(e[:,0]>.75)))
     mk[ys,xs,0]=np.maximum(mk[ys,xs,0],led*w);mk[ys,xs,1]=mk[ys,xs,1]*(1-w)+w*hw;print(k,g.sum(),'texels',(w>.5).sum())
-A[ys,xs]=fin;S_=enc(np.clip(np.exp(A),0,1));l=S_@np.array([.3,.6,.1],np.float32);hp=l-cv2.GaussianBlur(l,(0,0),N/300);mk[...,2]=np.clip(.5+hp*2.4,0,1)
+A[ys,xs]=fin;S_=enc(np.clip(np.exp(A),0,1));import lids;S_=lids.fix_skin(S_);l=S_@np.array([.3,.6,.1],np.float32);hp=l-cv2.GaussianBlur(l,(0,0),N/300);mk[...,2]=np.clip(.5+hp*2.4,0,1)
 # fine pores that the 720p film cannot show
 rng=np.random.default_rng(3);no=cv2.GaussianBlur(rng.normal(size=(N,N)).astype(np.float32),(0,0),N/1300)-cv2.GaussianBlur(rng.normal(size=(N,N)).astype(np.float32),(0,0),N/520)*.0;no/=no.std();mk[...,2]=np.clip(mk[...,2]+no*.035*(1-mk[...,1]),0,1)
 out=sys.argv[1];q=[cv2.IMWRITE_JPEG_QUALITY,90,cv2.IMWRITE_JPEG_SAMPLING_FACTOR,cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444]

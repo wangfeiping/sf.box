@@ -20,16 +20,18 @@
   #bar kbd { font: inherit; color: var(--dim); margin-left: 7px; }
   #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #04080a; color: var(--dim); transition: opacity .5s; } #loading.done { opacity: 0; pointer-events: none; }
   #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 40px; text-align: center; background: #04080a; }
-  @media (max-width: 620px) { #bar kbd { display: none; } #bar button { padding: 0 13px; } #read { left: 16px; top: 14px; } }
+  @media (max-width: 620px) { #bar kbd { display: none; } #bar { left: 10px; right: 10px; transform: none; } #bar button { padding: 0 2px; flex: 1 1 auto; font-size: 12.5px; } #read { left: 16px; top: 14px; } }
   @media (prefers-reduced-motion: reduce) { #loading { transition: none; } }
 </style>
 </head>
 <body>
 <canvas id="gl"></canvas>
-<dl id="read"><dt>视线</dt><dd id="hud-gaze"></dd><dt>转角</dt><dd id="hud-yaw"></dd></dl>
+<dl id="read"><dt>视线</dt><dd id="hud-gaze"></dd><dt>转角</dt><dd id="hud-yaw"></dd><dt>俯仰</dt><dd id="hud-nod"></dd></dl>
 <div id="bar" role="toolbar" aria-label="控制">
   <button id="b-left" type="button">左转<kbd>←</kbd></button>
   <button id="b-right" type="button">右转<kbd>→</kbd></button>
+  <button id="b-up" type="button">抬头<kbd>↑</kbd></button>
+  <button id="b-down" type="button">低头<kbd>↓</kbd></button>
   <button id="b-blink" type="button">眨眼<kbd>B</kbd></button>
   <button id="b-smile" type="button" aria-pressed="false">抿嘴笑<kbd>S</kbd></button>
   <button id="b-reset" type="button">回正<kbd>R</kbd></button>

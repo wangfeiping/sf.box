@@ -35,4 +35,4 @@ for k in ks:
     im=np.zeros((NN,NN,3),np.float32);ww=np.zeros((NN,NN),np.float32);im[ys,xs]=np.clip(d,-1.45,1.45);ww[ys,xs]=w
     a=cv2.GaussianBlur(im*ww[...,None],(0,0),3.5);q=cv2.GaussianBlur(ww,(0,0),3.5);im=a/np.maximum(q,1e-5)[...,None];im=cv2.resize(im,(M,M),interpolation=cv2.INTER_AREA);q=cv2.resize(q,(M,M),interpolation=cv2.INTER_AREA)
     im=pushpull(im.astype(np.float32),ss(.03,.3,q).astype(np.float32));im=np.clip(im+(prev[ks.index(k)] if prev is not None else 0),-1.49,1.49);o.append(im);print(k,np.abs(d[w>.3]).mean().round(3))
-np.save('pt/tone.npy',np.stack(o));S_=np.clip(np.hstack(o)/3+.5,0,1);cv2.imwrite('app/assets/tone.jpg',(S_[...,::-1]*255).round().astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,95,cv2.IMWRITE_JPEG_SAMPLING_FACTOR,cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444])
+import lids;o=list(lids.fix_tone(np.stack(o)));np.save('pt/tone.npy',np.stack(o));S_=np.clip(np.hstack(o)/3+.5,0,1);cv2.imwrite('app/assets/tone.jpg',(S_[...,::-1]*255).round().astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,95,cv2.IMWRITE_JPEG_SAMPLING_FACTOR,cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444])
