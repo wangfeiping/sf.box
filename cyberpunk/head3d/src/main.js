@@ -350,7 +350,7 @@ async function main() {
   const lidV = [], lidW = [], lidN = [], lidE = [];
   { const w = new Float32Array(S), drop = new Float32Array(S); for (const q of morphs) if (/^blink/.test(q.name)) for (let i = 0; i < q.idx.length; i++) if (q.idx[i] < S) drop[q.idx[i]] = Math.max(drop[q.idx[i]], -q.val[i * 3 + 1]);
     for (const e of eyes) for (let i = 0; i < S; i++) { const x = (base[i * 3] - e.c.x) * e.side, y = base[i * 3 + 1] - e.c.y, z = base[i * 3 + 2] - e.c.z; if (z < -.2) continue;
-      w[i] = Math.max(w[i], Math.max(smooth(-.05, .12, y), smooth(.04, .16, drop[i])) * smooth(2.1, 1.35, y) * smooth(2.5, 1.7, Math.abs(x))); }
+      w[i] = Math.max(w[i], Math.max(smooth(-.05, .12, y), smooth(.04, .16, drop[i])) * smooth(2.6, 1.1, y) * smooth(3.1, 1.3, Math.abs(x))); }
     const id = new Map(); for (let i = 0; i < S; i++) if (w[i] > .01) { id.set(i, lidV.length); lidV.push(i); lidW.push(w[i]); lidE.push(base[i * 3] * eyes[0].c.x > 0 ? 0 : 1); lidN.push(new Set()); }
     for (let t = 0; t < triV.length; t += 3) for (let k = 0; k < 3; k++) { const a = id.get(triV[t + k]); if (a !== undefined) { lidN[a].add(triV[t + (k + 1) % 3]); lidN[a].add(triV[t + (k + 2) % 3]); } }
     for (let i = 0; i < lidN.length; i++) lidN[i] = [...lidN[i]];
@@ -404,7 +404,7 @@ async function main() {
 
   // ---- interaction
   const NOD = [-.42, .42];         // how far the neck bends back and forward, radians
-  const st = window.__head = { yaw: 0, yawT: 0, vel: 0, zoom: 1, zoomT: 1, mx: 0, my: 0, smileOn: false, smile: 0, nod: null, holdV: 0, blinkT: -1, nextBlink: 2, dbl: false, hold: 0, auto: true, freeze: false, W, eyes, T };
+  const st = window.__head = { yaw: 0, yawT: 0, vel: 0, zoom: 1, zoomT: 1, mx: 0, my: 0, follow: true, px: 0, py: 0, smileOn: false, smile: 0, nod: null, holdV: 0, blinkT: -1, nextBlink: 2, dbl: false, hold: 0, auto: true, freeze: false, W, eyes, T };
   const setMouse = (e) => { st.mx = e.clientX / innerWidth * 2 - 1; st.my = 1 - e.clientY / innerHeight * 2; };
   let drag = null; const cv = $('gl');
   addEventListener('pointermove', (e) => { setMouse(e); if (drag) { const dx = e.clientX - drag.x; drag.x = e.clientX; drag.m += Math.abs(dx); st.yawT += dx * .0085; } });
@@ -414,18 +414,29 @@ async function main() {
   cv.addEventListener('wheel', (e) => { e.preventDefault(); st.zoomT = clamp(st.zoomT * Math.exp(e.deltaY * .001), .45, 1.12); }, { passive: false });
   const blink = () => { if (st.blinkT < 0) st.blinkT = 0; };
   const toggleSmile = () => { st.smileOn = !st.smileOn; $('b-smile').classList.toggle('on', st.smileOn); $('b-smile').setAttribute('aria-pressed', st.smileOn); };
-  const reset = () => { st.yawT = Math.round(st.yaw / (2 * Math.PI)) * 2 * Math.PI; st.zoomT = 1; st.nod = null; };
+  // the pointer disappears over the picture; she keeps looking at where it is
+  const toggleCursor = () => { const on = document.body.classList.toggle('nocursor'); $('b-cursor').classList.toggle('on', on); $('b-cursor').setAttribute('aria-pressed', on); };
+  // gaze pad: a miniature of the page that steers the eyes while they do not follow the pointer
+  const pad = $('pad'), dot = pad.firstElementChild;
+  const aim = (x, y) => { st.px = clamp(x, -1, 1); st.py = clamp(y, -1, 1); dot.style.left = (st.px * .5 + .5) * 100 + '%'; dot.style.top = (.5 - st.py * .5) * 100 + '%'; };
+  const padMove = (e) => { const r = pad.getBoundingClientRect(); aim((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
+  pad.addEventListener('pointermove', padMove); pad.addEventListener('pointerdown', (e) => { pad.setPointerCapture(e.pointerId); padMove(e); }); pad.addEventListener('dblclick', () => aim(0, 0));
+  const layoutPad = () => {              // same proportions as the page; above the buttons when there is no room beside them
+    const k = Math.min(220 / innerWidth, 150 / innerHeight), w = innerWidth * k, b = $('bar').getBoundingClientRect(), beside = innerWidth - b.right > w + 24 + 16;
+    pad.style.width = w + 'px'; pad.style.height = innerHeight * k + 'px'; pad.style.bottom = (beside ? innerHeight - b.bottom : innerHeight - b.top + 14) + 'px'; pad.style.right = innerWidth > 880 ? '24px' : '10px'; };
+  const toggleFollow = () => { st.follow = !st.follow; $('b-follow').classList.toggle('on', st.follow); $('b-follow').setAttribute('aria-pressed', st.follow); pad.hidden = st.follow; aim(0, 0); layoutPad(); };
+  const reset = () => { aim(0, 0); st.yawT = Math.round(st.yaw / (2 * Math.PI)) * 2 * Math.PI; st.zoomT = 1; st.nod = null; };
   // raising or lowering the head by hand pins it there; until then (and after a reset) it follows the cursor a little
   const tilt = (d) => { st.nod = clamp((st.nod ?? U.nod.value) + d, NOD[0], NOD[1]); };
   const holdBtn = (id, key, dir, nudge) => { const b = $(id); b.addEventListener('pointerdown', () => { st[key] = dir; }); for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) b.addEventListener(ev, () => { if (st[key] === dir) st[key] = 0; }); b.addEventListener('click', (e) => { if (e.detail === 0) nudge(); }); };
-  holdBtn('b-left', 'hold', -1, () => { st.yawT -= .4; }); holdBtn('b-right', 'hold', 1, () => { st.yawT += .4; }); holdBtn('b-up', 'holdV', -1, () => tilt(-.12)); holdBtn('b-down', 'holdV', 1, () => tilt(.12)); $('b-blink').onclick = blink; $('b-smile').onclick = toggleSmile; $('b-reset').onclick = reset;
-  addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase(); if (k === 'arrowleft') st.hold = -1; else if (k === 'arrowright') st.hold = 1; else if (k === 'arrowup') { st.holdV = -1; e.preventDefault(); } else if (k === 'arrowdown') { st.holdV = 1; e.preventDefault(); } else if (k === 'b') blink(); else if (k === 's' && !e.repeat) toggleSmile(); else if (k === 'r') reset(); });
+  holdBtn('b-left', 'hold', -1, () => { st.yawT -= .4; }); holdBtn('b-right', 'hold', 1, () => { st.yawT += .4; }); holdBtn('b-up', 'holdV', -1, () => tilt(-.12)); holdBtn('b-down', 'holdV', 1, () => tilt(.12)); $('b-blink').onclick = blink; $('b-smile').onclick = toggleSmile; $('b-reset').onclick = reset; $('b-cursor').onclick = toggleCursor; $('b-follow').onclick = toggleFollow;
+  addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase(); if (k === 'arrowleft') st.hold = -1; else if (k === 'arrowright') st.hold = 1; else if (k === 'arrowup') { st.holdV = -1; e.preventDefault(); } else if (k === 'arrowdown') { st.holdV = 1; e.preventDefault(); } else if (k === 'b') blink(); else if (k === 's' && !e.repeat) toggleSmile(); else if (k === 'h' && !e.repeat) toggleCursor(); else if (k === 'g' && !e.repeat) toggleFollow(); else if (k === 'r') reset(); });
   addEventListener('keyup', (e) => { if (/^Arrow(Left|Right)$/.test(e.key)) st.hold = 0; if (/^Arrow(Up|Down)$/.test(e.key)) st.holdV = 0; });
   addEventListener('blur', () => { st.hold = st.holdV = 0; });
 
   function resize() {
     const w = innerWidth, h = innerHeight, dpr = Math.min(window.__DPR || devicePixelRatio || 1, Q.dpr); renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h); if (Q.bloom) bloom.setSize(w * dpr * Q.bloom * 2, h * dpr * Q.bloom * 2);
-    camera.aspect = w / h; camera.updateProjectionMatrix(); bd.material.uniforms.uAsp.value = w / h;
+    camera.aspect = w / h; camera.updateProjectionMatrix(); bd.material.uniforms.uAsp.value = w / h; layoutPad();
   }
   addEventListener('resize', resize); setQuality(0);
 
@@ -442,10 +453,13 @@ async function main() {
 
     // the point she looks at: under the cursor, floating between her and the viewer
     ray.set(st.mx, st.my, .5).unproject(camera).sub(camera.position).normalize(); const plane = 8 + dist * .16; tgt.copy(camera.position).addScaledVector(ray, (plane - camera.position.z) / ray.z);
-    // head follows a little on the neck, the eyes do the rest
-    bust.updateMatrixWorld(); loc.copy(tgt); bust.worldToLocal(loc); loc.sub(new T.Vector3(0, 3.5, 4));
+    bust.updateMatrixWorld();
+    // not following: a point one metre (100 units) in front of her at eye level, moved around by the pad
+    if (!st.follow) { const a = st.px * .68, p = st.py * (st.py > 0 ? .42 : .50), c = eyes[0].c; tgt.set(Math.sin(a) * Math.cos(p), Math.sin(p), Math.cos(a) * Math.cos(p)).multiplyScalar(100).add(loc.set(0, c.y, c.z)); bust.localToWorld(tgt); }
+    // head follows the pointer a little on the neck, the eyes do the rest
+    loc.copy(tgt); bust.worldToLocal(loc); loc.sub(new T.Vector3(0, 3.5, 4));
     let ay = Math.atan2(loc.x, loc.z), ap = Math.atan2(loc.y, Math.hypot(loc.x, loc.z)); const behind = smooth(1.9, 2.7, Math.abs(ay));
-    const ht = clamp(ay * .42, -.42, .42) * (1 - behind) + Math.sin(clock * .43) * .012, hn_ = -clamp(ap * .38, -.16, .2) * (1 - behind) + Math.sin(clock * .61) * .008;
+    const fw = st.follow ? 1 - behind : 0, ht = clamp(ay * .42, -.42, .42) * fw + Math.sin(clock * .43) * .012, hn_ = -clamp(ap * .38, -.16, .2) * fw + Math.sin(clock * .61) * .008;
     U.turn.value = damp(U.turn.value, st.noTurn ? 0 : ht, 3.2, dt); U.nod.value = damp(U.nod.value, st.noTurn ? 0 : st.nod ?? hn_, st.nod === null ? 3.2 : 9, dt);
     const tv = (U.turn.value + st.yaw - turnPrev) / Math.max(dt, 1e-3); turnPrev = U.turn.value + st.yaw; U.wind.value.x = damp(U.wind.value.x, clamp(-tv * .35, -1.2, 1.2), 5, dt);
     headPivot.position.copy(PIVOT); headPivot.rotation.set(U.nod.value, U.turn.value, 0, 'YXZ'); headPivot.updateMatrixWorld(true);
