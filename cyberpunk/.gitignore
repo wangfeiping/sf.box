@@ -13,11 +13,11 @@ Thumbs.db
 
 # Node.js
 node_modules/
+package-lock.json
 npm-debug.log*
 
-# 重新生成网格时的中间文件（见 README.md）
-canonical_face_model.obj
-fit.json
+# 重新生成资产时的工作目录（见 README.md）
+work/
 
 # 参考视频及截图等本地素材
 *.mp4
